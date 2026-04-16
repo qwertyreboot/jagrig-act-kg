@@ -52,7 +52,7 @@ def get_schema():
                 "notification_number",
                 "date",
                 "description",
-                "section_reference",
+                "clause_number",
             ],
         },
         "relationships": [
@@ -64,8 +64,13 @@ def get_schema():
             "* -[HAS_PROVISO]-> Proviso",
             "* -[HAS_EXPLANATION]-> Explanation",
             "Act -[HAS_SCHEDULE]-> Schedule",
-            "Act -[HAS_AMENDMENT]-> Amendment",
-            "Amendment -[AMENDS_SECTION]-> Section",
+            "Amendment -[AMENDS {operation}]-> Section|SubSection|Clause|Item|Proviso|Explanation",
             "Section -[REFERENCES]-> Section",
+        ],
+        "amends_operations": [
+            "substitution",
+            "insertion",
+            "omission",
+            "amendment",
         ],
     }

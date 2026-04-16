@@ -15,7 +15,6 @@ BATCH_SIZE = 500
 def load_graph(nodes: list, relationships: list[Relationship]):
     _load_nodes(nodes)
     _load_relationships(relationships)
-    _link_pdf_amendments(nodes)
 
 
 def _load_nodes(nodes: list):
@@ -106,7 +105,7 @@ def _load_nodes(nodes: list):
                     "notification_number": a.notification_number,
                     "date": a.date,
                     "description": a.description,
-                    "section_reference": a.section_reference,
+                    "clause_number": a.clause_number,
                 }
                 for a in amendments
             ],
@@ -162,52 +161,35 @@ def _build_label_map() -> dict[str, str]:
     return {
         "ch_": "Chapter",
         "sec_": "Section",
-        "subsection_": "SubSection",
-        "clause_": "Clause",
-        "item_": "Item",
-        "proviso_": "Proviso",
-        "explanation_": "Explanation",
         "sch_": "Schedule",
-        "amend_": "Amendment",
+        "fn_amend_": "Amendment",
         "pdf_amend_": "Amendment",
         "ACT": "Act",
     }
 
 
 def _guess_label(uid: str, label_map: dict[str, str]) -> str:
+    """Resolve a UID to its Neo4j label. For path-based UIDs like
+    sec_4__ss_5__cl_a, the innermost segment determines the label."""
     if uid.startswith("ACT"):
         return "Act"
+
+    # Path-based UIDs: the LAST segment (after the last __) determines type
+    if "__" in uid:
+        last_segment = uid.rsplit("__", 1)[-1]
+        segment_prefix = last_segment.split("_", 1)[0]
+        segment_map = {
+            "ss": "SubSection",
+            "cl": "Clause",
+            "it": "Item",
+            "prov": "Proviso",
+            "expl": "Explanation",
+        }
+        return segment_map.get(segment_prefix, "Section")
+
+    # Simple prefix lookup for non-path UIDs
     for prefix, label in sorted(label_map.items(), key=lambda x: -len(x[0])):
         if uid.startswith(prefix):
             return label
+
     return "Section"
-
-
-def _link_pdf_amendments(nodes: list):
-    """Link PDF-sourced Amendment nodes to their target sections."""
-    pdf_amendments = [
-        n
-        for n in nodes
-        if isinstance(n, AmendmentNode)
-        and n.uid.startswith("pdf_amend_")
-        and n.section_reference
-    ]
-    if not pdf_amendments:
-        return
-
-    with get_session() as session:
-        batch = [
-            {"uid": a.uid, "sec_uid": f"sec_{a.section_reference}"}
-            for a in pdf_amendments
-        ]
-        for i in range(0, len(batch), BATCH_SIZE):
-            chunk = batch[i : i + BATCH_SIZE]
-            session.run(
-                """
-                UNWIND $batch AS rel
-                MATCH (a:Amendment {uid: rel.uid})
-                MATCH (s:Section {uid: rel.sec_uid})
-                MERGE (a)-[:AMENDS_SECTION]->(s)
-                """,
-                batch=chunk,
-            )

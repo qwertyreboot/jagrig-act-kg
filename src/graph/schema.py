@@ -16,7 +16,6 @@ CONSTRAINTS = [
 INDEXES = [
     "CREATE FULLTEXT INDEX section_search IF NOT EXISTS FOR (s:Section) ON EACH [s.heading, s.full_text]",
     "CREATE INDEX section_number IF NOT EXISTS FOR (s:Section) ON (s.number)",
-    "CREATE INDEX amendment_section_ref IF NOT EXISTS FOR (a:Amendment) ON (a.section_reference)",
 ]
 
 

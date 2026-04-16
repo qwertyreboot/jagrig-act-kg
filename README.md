@@ -15,10 +15,9 @@ Act
  │         │    └── Explanation (HAS_EXPLANATION)
  │         ├── Proviso (HAS_PROVISO)
  │         └── Explanation (HAS_EXPLANATION)
- ├── Schedule (HAS_SCHEDULE)
- └── Amendment (HAS_AMENDMENT)
-      └── Section (AMENDS_SECTION)
+ └──Schedule (HAS_SCHEDULE)
 
+Amendment ──AMENDS {operation}──> Section | SubSection | Clause | Item | Proviso | Explanation
 Section ──REFERENCES──> Section  (cross-references)
 ```
 
@@ -35,7 +34,13 @@ Section ──REFERENCES──> Section  (cross-references)
 | **Proviso** | `uid`, `identifier` (first/further/also), `text`, `order_idx` |
 | **Explanation** | `uid`, `identifier`, `text`, `order_idx` |
 | **Schedule** | `uid`, `schedule_id`, `title`, `content` |
-| **Amendment** | `uid`, `act_name`, `notification_number`, `date`, `description`, `section_reference` |
+| **Amendment** | `uid`, `act_name`, `notification_number`, `date`, `description`, `clause_number` |
+
+### AMENDS Relationship Properties
+
+| Property | Values | Description |
+|----------|--------|-------------|
+| `operation` | `substitution`, `insertion`, `omission`, `amendment` | How the amendment affects the target node |
 
 ## Key Modeling Decisions
 
@@ -43,13 +48,17 @@ Section ──REFERENCES──> Section  (cross-references)
 
 2. **Provisos and Explanations are separate node types.** Rather than embedding them in parent text, they are first-class nodes connected via `HAS_PROVISO` / `HAS_EXPLANATION`. This allows querying all provisos or explanations across the entire Act.
 
-3. **Amendments are linked to their target sections.** Both footnote-sourced amendments (from `act.json`) and PDF-sourced amendments (`amendment.pdf`) connect to the Section they modify via `AMENDS_SECTION`, making it easy to trace the amendment history of any section.
+3. **Amendments link to the specific node they affect, not to the Act.** The PDF parser resolves target paths like "in sub-section (5), in clause (a)" to construct the exact target UID (e.g., `sec_40__ss_5__cl_a`). The operation type (substitution / insertion / omission) is stored as a property on the `AMENDS` relationship — not on the Amendment node — because one amendment clause can perform different operations on different targets.
 
 4. **Cross-references between sections.** The parser extracts inter-section references (e.g., "referred to in section 133") and creates `REFERENCES` relationships, enabling graph traversal of related legal provisions.
 
 5. **Full-text indexing on sections.** A Neo4j fulltext index on `Section.heading` and `Section.full_text` enables efficient keyword search.
 
 6. **Node classification by text patterns.** Legal elements are classified using regex pattern matching on their leading text: `(1)` → SubSection, `(a)` → Clause, `(i)` → Item, `Provided that` → Proviso, `Explanation` → Explanation.
+
+7. **Path-based UIDs for deterministic cross-referencing.** Node UIDs encode their full path in the hierarchy (e.g., `sec_149__ss_6__cl_a__it_i`). This allows the amendment parser to construct target UIDs from path descriptions in the PDF without querying the graph, and ensures both parsers produce matching UIDs using the same classification logic.
+
+8. **Operation type on the AMENDS relationship, not on the node.** A single amendment clause (e.g., "25. In section 40,—") can substitute text in one sub-section and insert a new sub-section elsewhere. Putting the operation on the relationship rather than the node correctly models this — each `AMENDS` edge carries its own `operation` property.
 
 ## Prerequisites
 
@@ -159,9 +168,15 @@ RETURN [n IN nodes(path) | labels(n)[0]] AS types,
        [n IN nodes(path) | coalesce(n.identifier, n.number)] AS ids,
        last(nodes(path)).text AS text
 
--- Amendments to a specific section
-MATCH (am:Amendment)-[:AMENDS_SECTION]->(s:Section {number: '135'})
-RETURN am.act_name, am.date, am.description
+-- All amendments (any operation) targeting Section 135 or its children
+MATCH (am:Amendment)-[r:AMENDS]->(target)
+WHERE target.uid STARTS WITH 'sec_135'
+RETURN am.description, r.operation, labels(target)[0] AS target_type
+
+-- All substitutions across the Act
+MATCH (am:Amendment)-[r:AMENDS {operation: 'substitution'}]->(target)
+RETURN am.description, labels(target)[0] AS target_type, target.uid
+LIMIT 20
 
 -- Sections with the most provisos
 MATCH (s:Section)-[*1..3]->(p:Proviso)

@@ -13,7 +13,7 @@ Node Labels and Properties:
 - Proviso: {uid, identifier, text, order_idx}
 - Explanation: {uid, identifier, text, order_idx}
 - Schedule: {uid, schedule_id, title, content}
-- Amendment: {uid, act_name, notification_number, date, description, section_reference}
+- Amendment: {uid, act_name, notification_number, date, description, clause_number}
 
 Relationships:
 - (Act)-[:HAS_CHAPTER]->(Chapter)
@@ -24,9 +24,11 @@ Relationships:
 - (SubSection|Clause|Item)-[:HAS_PROVISO]->(Proviso)
 - (SubSection|Clause|Item)-[:HAS_EXPLANATION]->(Explanation)
 - (Act)-[:HAS_SCHEDULE]->(Schedule)
-- (Act)-[:HAS_AMENDMENT]->(Amendment)
-- (Amendment)-[:AMENDS_SECTION]->(Section)
+- (Amendment)-[:AMENDS {operation}]->(Section|SubSection|Clause|Item|Proviso|Explanation)
 - (Section)-[:REFERENCES]->(Section)
+
+The AMENDS relationship has an 'operation' property with values: 'substitution', 'insertion', 'omission', or 'amendment'.
+Amendments link DIRECTLY to the specific node they affect — not to the Act.
 
 Notes:
 - Section.number is a string (e.g., "2", "3A", "149")
@@ -35,6 +37,7 @@ Notes:
 - SubSection identifiers are numeric strings like "1", "2", "3"
 - Clause identifiers are lowercase letters like "a", "b", "c"
 - Item identifiers are roman numerals or uppercase letters like "i", "ii", "A", "B"
+- Node UIDs are path-based (e.g., sec_149__ss_6__cl_a for Section 149, SubSection 6, Clause a)
 - full_text on Section contains the concatenated text of all its children for search
 """
 
@@ -51,7 +54,13 @@ Q: What are the sub-sections of Section 149?
 Cypher: MATCH (s:Section {number: '149'})-[:HAS_SUBSECTION]->(ss:SubSection) RETURN ss.identifier AS subsection, ss.text AS text ORDER BY ss.order_idx
 
 Q: Which sections have been amended?
-Cypher: MATCH (am:Amendment)-[:AMENDS_SECTION]->(s:Section) RETURN DISTINCT s.number AS section, s.heading AS heading, count(am) AS amendment_count ORDER BY amendment_count DESC
+Cypher: MATCH (am:Amendment)-[:AMENDS]->(target) WHERE target:Section OR target:SubSection OR target:Clause WITH am, CASE WHEN target:Section THEN target.number ELSE head([x IN split(target.uid, '__') WHERE x STARTS WITH 'sec_']) END AS sec_id RETURN DISTINCT sec_id AS section, count(am) AS amendment_count ORDER BY amendment_count DESC LIMIT 30
+
+Q: What substitutions were made to Section 149?
+Cypher: MATCH (am:Amendment)-[r:AMENDS {operation: 'substitution'}]->(target) WHERE target.uid STARTS WITH 'sec_149' RETURN am.description AS description, r.operation AS operation, labels(target)[0] AS target_type
+
+Q: Show all insertions in the Act
+Cypher: MATCH (am:Amendment)-[r:AMENDS {operation: 'insertion'}]->(target) RETURN am.description AS description, labels(target)[0] AS target_type, target.uid AS target LIMIT 30
 
 Q: Show provisos in Section 149
 Cypher: MATCH (s:Section {number: '149'})-[*1..3]->(p:Proviso) RETURN p.text AS proviso_text, p.identifier AS type
@@ -63,7 +72,7 @@ Q: Find sections related to "director"
 Cypher: MATCH (s:Section) WHERE toLower(s.heading) CONTAINS 'director' OR toLower(s.full_text) CONTAINS 'director' RETURN s.number AS section, s.heading AS heading LIMIT 20
 
 Q: What amendments were made by Act 1 of 2018?
-Cypher: MATCH (am:Amendment) WHERE am.act_name CONTAINS '1 of 2018' RETURN am.description AS description, am.section_reference AS section LIMIT 20
+Cypher: MATCH (am:Amendment)-[r:AMENDS]->(target) WHERE am.act_name CONTAINS '1 of 2018' RETURN am.description AS description, r.operation AS operation, labels(target)[0] AS target_type, target.uid AS target LIMIT 20
 
 Q: Show the hierarchy of Section 135
 Cypher: MATCH path = (s:Section {number: '135'})-[*1..4]->(child) RETURN [node IN nodes(path) | labels(node)[0]] AS types, [node IN nodes(path) | coalesce(node.identifier, node.number, '')] AS identifiers, last(nodes(path)).text AS text

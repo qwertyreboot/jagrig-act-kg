@@ -1,5 +1,39 @@
 from dataclasses import dataclass, field
 
+ROMAN_NUMERALS = frozenset(
+    {
+        "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+        "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx",
+    }
+)
+
+TYPE_PREFIX = {
+    "SubSection": "ss",
+    "Clause": "cl",
+    "Item": "it",
+    "Proviso": "prov",
+    "Explanation": "expl",
+}
+
+
+def identifier_to_prefix(ident: str) -> str:
+    """Map an identifier string to a UID prefix using the same classification
+    logic as ActParser._classify, so both parsers produce matching UIDs."""
+    if ident.isdigit():
+        return "ss"
+    lower = ident.lower()
+    if lower in ROMAN_NUMERALS and len(lower) > 1:
+        return "it"
+    if len(lower) == 1 and lower.isalpha():
+        if lower in ROMAN_NUMERALS and lower not in {"c", "d", "l", "m"}:
+            return "it"
+        if lower.isupper():
+            return "it"
+        return "cl"
+    if len(ident) == 1 and ident.isupper():
+        return "it"
+    return "ss"
+
 
 @dataclass
 class ActNode:
@@ -49,7 +83,7 @@ class AmendmentNode:
     notification_number: str = ""
     date: str = ""
     description: str = ""
-    section_reference: str = ""
+    clause_number: str = ""
 
 
 @dataclass

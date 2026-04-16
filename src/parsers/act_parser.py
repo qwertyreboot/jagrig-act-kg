@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from src.models import (
+    TYPE_PREFIX,
     ActNode,
     AmendmentNode,
     ChapterNode,
@@ -22,26 +23,8 @@ SECTION_CROSS_REF_RE = re.compile(r"section\s+(\d+[A-Z]?)", re.IGNORECASE)
 
 ROMAN_NUMERALS = frozenset(
     {
-        "i",
-        "ii",
-        "iii",
-        "iv",
-        "v",
-        "vi",
-        "vii",
-        "viii",
-        "ix",
-        "x",
-        "xi",
-        "xii",
-        "xiii",
-        "xiv",
-        "xv",
-        "xvi",
-        "xvii",
-        "xviii",
-        "xix",
-        "xx",
+        "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+        "xi", "xii", "xiii", "xiv", "xv", "xvi", "xvii", "xviii", "xix", "xx",
     }
 )
 
@@ -53,17 +36,32 @@ RELATIONSHIP_MAP = {
     "Explanation": "HAS_EXPLANATION",
 }
 
+FOOTNOTE_OPERATION_RE = re.compile(
+    r"\b(subs\.|substituted|ins\.|inserted|omitted|added|renumbered)\b",
+    re.IGNORECASE,
+)
+
+OPERATION_MAP = {
+    "subs.": "substitution",
+    "substituted": "substitution",
+    "ins.": "insertion",
+    "inserted": "insertion",
+    "added": "insertion",
+    "omitted": "omission",
+    "renumbered": "substitution",
+}
+
 
 class ActParser:
     def __init__(self, filepath: str | Path):
         self.filepath = Path(filepath)
         self.nodes: list = []
         self.relationships: list[Relationship] = []
-        self._counter = 0
+        self._uid_counter = 0
 
-    def _uid(self, prefix: str) -> str:
-        self._counter += 1
-        return f"{prefix}_{self._counter}"
+    def _fallback_suffix(self) -> str:
+        self._uid_counter += 1
+        return str(self._uid_counter)
 
     def parse(self) -> tuple[list, list[Relationship]]:
         with open(self.filepath) as f:
@@ -79,7 +77,7 @@ class ActParser:
 
         self._parse_chapters(data.get("Chapters", {}), act.act_id)
         self._parse_schedules(data.get("Schedule", {}), act.act_id)
-        self._parse_footnotes(data.get("Footnotes", {}), act.act_id)
+        self._parse_footnotes(data.get("Footnotes", {}))
 
         section_uids = {
             n.number for n in self.nodes if isinstance(n, SectionNode)
@@ -164,7 +162,14 @@ class ActParser:
             return None
 
         node_type, identifier = self._classify(text)
-        uid = self._uid(node_type.lower())
+        prefix = TYPE_PREFIX.get(node_type, "n")
+        uid = f"{parent_uid}__{prefix}_{identifier}"
+
+        # Deduplicate: if this UID already exists, append a counter
+        existing = {n.uid for n in self.nodes if hasattr(n, "uid")}
+        if uid in existing:
+            uid = f"{uid}_{self._fallback_suffix()}"
+
         node = ProvisionNode(
             uid=uid,
             node_type=node_type,
@@ -192,7 +197,7 @@ class ActParser:
         if EXPLANATION_RE.match(text.strip()):
             m = re.match(r"Explanation\s*([IVX\d.]*)", clean)
             ident = m.group(1).strip(".") if m and m.group(1) else ""
-            return "Explanation", ident
+            return "Explanation", ident or "0"
 
         m = SUBSECTION_RE.match(clean)
         if m:
@@ -213,7 +218,7 @@ class ActParser:
         if m:
             return "Item", m.group(1)
 
-        return "SubSection", str(hash(text) % 10000)
+        return "SubSection", f"p{self._fallback_suffix()}"
 
     def _parse_schedules(self, schedules: dict, act_id: str):
         for schedule_id, schedule_data in schedules.items():
@@ -230,27 +235,24 @@ class ActParser:
                 Relationship(act_id, uid, "HAS_SCHEDULE")
             )
 
-    def _parse_footnotes(self, footnotes: dict, act_id: str):
+    def _parse_footnotes(self, footnotes: dict):
         for page, notes in footnotes.items():
             for note_num, note_text in notes.items():
                 amendment = self._parse_footnote(page, note_num, note_text)
-                if amendment:
-                    self.nodes.append(amendment)
+                if not amendment:
+                    continue
+
+                self.nodes.append(amendment)
+                target_uid, operation = self._resolve_footnote_target(note_text)
+                if target_uid:
                     self.relationships.append(
-                        Relationship(act_id, amendment.uid, "HAS_AMENDMENT")
-                    )
-                    if amendment.section_reference:
-                        sec_uid = f"sec_{amendment.section_reference}"
-                        section_exists = any(
-                            isinstance(n, SectionNode) and n.uid == sec_uid
-                            for n in self.nodes
+                        Relationship(
+                            amendment.uid,
+                            target_uid,
+                            "AMENDS",
+                            {"operation": operation},
                         )
-                        if section_exists:
-                            self.relationships.append(
-                                Relationship(
-                                    amendment.uid, sec_uid, "AMENDS_SECTION"
-                                )
-                            )
+                    )
 
     def _parse_footnote(
         self, page: str, note_num: str, text: str
@@ -258,6 +260,7 @@ class ActParser:
         if not text.strip():
             return None
 
+        self._uid_counter += 1
         act_match = re.search(
             r"by\s+(Act\s+\d+\s+of\s+\d{4})", text, re.IGNORECASE
         )
@@ -267,38 +270,48 @@ class ActParser:
         notification_match = re.search(
             r"((?:G\.?S\.?R|S\.?O)\.?\s*\d+\(E\))", text
         )
-        section_match = re.search(r"\bs\.\s*(\d+[A-Z]?)", text)
 
         return AmendmentNode(
-            uid=self._uid("amend"),
+            uid=f"fn_amend_{self._uid_counter}",
             act_name=act_match.group(1) if act_match else "",
             notification_number=(
                 notification_match.group(1) if notification_match else ""
             ),
             date=date_match.group(1) if date_match else "",
             description=text[:2000],
-            section_reference=section_match.group(1) if section_match else "",
         )
+
+    def _resolve_footnote_target(self, text: str) -> tuple[str, str]:
+        """Extract the target node UID and operation from footnote text."""
+        operation = "amendment"
+        m = FOOTNOTE_OPERATION_RE.search(text)
+        if m:
+            operation = OPERATION_MAP.get(m.group(1).lower(), "amendment")
+
+        section_match = re.search(r"\bs\.\s*(\d+[A-Z]?)", text)
+        if not section_match:
+            return "", operation
+
+        sec_num = section_match.group(1)
+        sec_uid = f"sec_{sec_num}"
+        section_exists = any(
+            isinstance(n, SectionNode) and n.uid == sec_uid
+            for n in self.nodes
+        )
+        if not section_exists:
+            return "", operation
+
+        return sec_uid, operation
 
     def _extract_cross_references(self, valid_sections: set[str]):
         for node in list(self.nodes):
-            text = ""
-            if isinstance(node, SectionNode):
-                text = node.full_text
-            elif isinstance(node, ProvisionNode):
-                text = node.text
-
-            if not text:
+            if not isinstance(node, SectionNode):
                 continue
 
-            source_uid = node.uid if isinstance(node, SectionNode) else None
-            if not source_uid:
-                continue
-
-            refs = set(SECTION_CROSS_REF_RE.findall(text))
+            refs = set(SECTION_CROSS_REF_RE.findall(node.full_text))
             for ref_num in refs:
                 target_uid = f"sec_{ref_num}"
-                if ref_num in valid_sections and target_uid != source_uid:
+                if ref_num in valid_sections and target_uid != node.uid:
                     self.relationships.append(
-                        Relationship(source_uid, target_uid, "REFERENCES")
+                        Relationship(node.uid, target_uid, "REFERENCES")
                     )
