@@ -1,0 +1,16 @@
+[project]
+name = "jagriq-assesment"
+version = "0.1.0"
+description = "A knowledge graph for Acts, Amendments, and Rules using Neo4j."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "neo4j",
+    "fastapi",
+    "uvicorn",
+    "pydantic",
+    "pydantic-settings",
+    "pymupdf",
+    "openai",
+    "python-dotenv",
+]
