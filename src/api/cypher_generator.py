@@ -1,6 +1,9 @@
-from openai import OpenAI
+from google import genai
+from google.genai import types
 
 from src.config import settings
+
+client = genai.Client(api_key=settings.gemini_api_key)
 
 GRAPH_SCHEMA = """
 Node Labels and Properties:
@@ -110,18 +113,16 @@ Rules:
 
 
 def generate_cypher(natural_query: str) -> str:
-    client = OpenAI(api_key=settings.openai_api_key)
-    response = client.chat.completions.create(
-        model=settings.openai_model,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": natural_query},
-        ],
-        temperature=0,
-        max_tokens=500,
+    response = client.models.generate_content(
+        model=settings.gemini_model,
+        contents=natural_query,
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            temperature=0,
+            max_output_tokens=500,
+        ),
     )
-    cypher = response.choices[0].message.content.strip()
-    # Strip markdown code fences if present
+    cypher = response.text.strip()
     if cypher.startswith("```"):
         lines = cypher.split("\n")
         cypher = "\n".join(lines[1:-1] if lines[-1] == "```" else lines[1:])
@@ -134,17 +135,13 @@ def summarize_results(question: str, results: list[dict]) -> str:
 
     results_text = "\n".join(str(r) for r in results[:30])
 
-    client = OpenAI(api_key=settings.openai_api_key)
-    response = client.chat.completions.create(
-        model=settings.openai_model,
-        messages=[
-            {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
-            {
-                "role": "user",
-                "content": f"Question: {question}\n\nQuery Results:\n{results_text}",
-            },
-        ],
-        temperature=0.2,
-        max_tokens=1000,
+    response = client.models.generate_content(
+        model=settings.gemini_model,
+        contents=f"Question: {question}\n\nQuery Results:\n{results_text}",
+        config=types.GenerateContentConfig(
+            system_instruction=ANSWER_SYSTEM_PROMPT,
+            temperature=0.2,
+            max_output_tokens=1000,
+        ),
     )
-    return response.choices[0].message.content.strip()
+    return response.text.strip()

@@ -11,6 +11,6 @@ dependencies = [
     "pydantic",
     "pydantic-settings",
     "pymupdf",
-    "openai",
+    "google-genai",
     "python-dotenv",
 ]

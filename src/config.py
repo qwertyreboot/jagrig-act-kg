@@ -6,8 +6,8 @@ class Settings(BaseSettings):
     neo4j_username: str
     neo4j_password: str
 
-    openai_api_key: str
-    openai_model: str = "gpt-4o"
+    gemini_api_key: str
+    gemini_model: str = "gemini-2.0-flash"
 
     model_config = {
         "env_file": ".env",
